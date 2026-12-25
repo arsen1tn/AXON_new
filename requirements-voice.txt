@@ -1,0 +1,4 @@
+vosk
+faster-whisper
+sounddevice
+numpy

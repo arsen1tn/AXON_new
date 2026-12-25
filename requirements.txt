@@ -3,3 +3,7 @@ uvicorn
 google-genai
 httpx
 python-dotenv
+psutil
+pillow
+pynput
+ddgs

@@ -14,7 +14,9 @@ def db():
       chat INTEGER REFERENCES chats(id) ON DELETE CASCADE,
       role TEXT, text TEXT, ts TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, kind TEXT, text TEXT UNIQUE,
-      source TEXT, ts TEXT DEFAULT CURRENT_TIMESTAMP);""")
+      source TEXT, ts TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, goal TEXT, status TEXT, local INTEGER,
+      steps TEXT, result TEXT);""")
     try:
         with c:
             yield c

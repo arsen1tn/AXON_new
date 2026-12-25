@@ -6,7 +6,7 @@ button,input,textarea{font:inherit;color:inherit;background:transparent;border:1
 button{cursor:pointer}button:hover{border-color:var(--violet)}:focus-visible{outline:2px solid var(--violet)}
 aside{width:230px;background:#141418;padding:14px;display:flex;flex-direction:column;gap:8px;overflow:auto}
 h1{font-size:20px;letter-spacing:.2em;margin:0 0 6px;font-weight:300}
-#facts input{flex:1;min-width:0}#facts .row{margin-top:4px}.row{display:flex;gap:4px}.row button:first-child{flex:1;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#list>div{border-top:1px solid var(--line);padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}#tasks{width:min(720px,94vw)}#facts input{flex:1;min-width:0}#facts .row{margin-top:4px}.row{display:flex;gap:4px}.row button:first-child{flex:1;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .on{border-color:var(--wine);background:#7d234433}
 main{flex:1;display:flex;flex-direction:column;min-width:0}#log{flex:1;overflow:auto;padding:24px}
 .m{max-width:720px;margin:0 auto 14px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -16,13 +16,16 @@ dialog{width:min(440px,92vw);background:#1b1b20;color:inherit;border:1px solid v
 dialog form{padding:12px 0;border:0}h2{font-size:17px;margin:0 0 12px}small:empty{display:none}
 </style>
 <aside><h1>A.X.O.N.</h1><button id="new">Новый чат</button><div id="chats"></div>
-<button id="change" style="margin-top:auto">Настройки</button></aside>
+<button id="jobs" style="margin-top:auto">Задачи</button><button id="change">Настройки</button></aside>
 <main><div id="log" aria-live="polite"></div>
-<form id="send"><textarea id="text" rows="2" placeholder="Сообщение (Enter отправляет)"></textarea><button id="go">Отправить</button></form></main>
+<form id="send"><textarea id="text" rows="2" placeholder="Сообщение (Enter отправляет)"></textarea><button id="go">Отправить</button><button id="mic" type="button" aria-pressed="false">Голос</button></form><small id="vs" role="status" style="padding:0 14px 8px"></small></main>
+<dialog id="tasks"><h2>Задачи</h2><small>Новая: напишите в чате «задача: …»</small><div id="list"></div>
+<form method="dialog"><button>Закрыть</button></form></dialog>
 <dialog id="settings"><h2>Настройки</h2>
 <label><input type="checkbox" id="local"> Только локально</label>
 <form id="setup"><input id="key" type="password" placeholder="Ключ Gemini API"><button>Сохранить ключ</button></form>
 <label style="display:block"><input type="checkbox" id="learn" checked> Запоминать автоматически</label>
+<h2>Разрешённые папки</h2><textarea id="folders" rows="3" placeholder="По одной в строке, например E:\Projects" style="width:100%"></textarea>
 <h2>Память</h2><small>Добавить: напишите в чате «запомни …»</small><div id="facts"></div>
 <small id="status" role="status"></small><small id="last"></small>
 <form method="dialog"><button>Закрыть</button></form></dialog>
@@ -41,15 +44,35 @@ try{const res=await api("/api/chat","POST",{text,chat,local_only:$("local").chec
 const rd=res.body.getReader(),dec=new TextDecoder();let buf="";
 for(;;){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();
 for(const l of lines){const ev=JSON.parse(l);if(ev.chat)chat=ev.chat;if(ev.model)$("last").textContent="Последний ответ: "+ev.model+(ev.note?" (запасная: "+ev.note+")":"");
-if(ev.t){got+=ev.t;body.textContent=got}if(ev.error){if(!got)body.textContent="Ответа нет.";info.textContent=ev.error}$("log").scrollTop=1e9}}}
+if(ev.t){got+=ev.t;body.textContent=got}
+if(ev.confirm){const yes=document.createElement("button"),no=document.createElement("button");yes.textContent="Разрешить";no.textContent="Отмена";
+no.onclick=()=>{yes.remove();no.remove();info.textContent="Отменено."};
+yes.onclick=async()=>{yes.remove();no.remove();info.textContent="Выполняю…";info.textContent=(await(await api("/api/confirm/"+ev.confirm,"POST")).json()).text};out.append(yes,no)}if(ev.error){if(!got)body.textContent="Ответа нет.";info.textContent=ev.error}$("log").scrollTop=1e9}}}
 catch(err){info.textContent="Не получилось: "+err.message}
-busy=false;$("go").disabled=false;refresh()};
+busy=false;$("go").disabled=false;refresh();
+if(voiceOn&&got){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(got.slice(0,1500));u.lang="ru-RU";speechSynthesis.speak(u);api("/api/voice?speaking=true")}};
+let voiceOn=false,wakes=0;const queue=[];
+const setMic=on=>{voiceOn=on;$("mic").className=on?"on":"";$("mic").setAttribute("aria-pressed",on);if(!on)speechSynthesis.cancel()};
+$("mic").onclick=async()=>{setMic(!voiceOn);await api("/api/voice","POST",{on:voiceOn})};
+addEventListener("keydown",e=>{if(e.key==="Escape")speechSynthesis.cancel()});
+setInterval(async()=>{if(!voiceOn&&!$("vs").textContent)return;const v=await(await api("/api/voice?speaking="+speechSynthesis.speaking)).json();
+if(v.wake!==wakes){wakes=v.wake;speechSynthesis.cancel()}$("vs").textContent=v.status;if(voiceOn&&!v.on)setMic(false);
+queue.push(...v.texts);if(!busy&&queue.length){$("text").value=queue.shift();$("send").requestSubmit()}},600);
 $("text").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("new").onclick=()=>show(null);async function loadFacts(){const list=await(await api("/api/facts")).json();
 $("facts").replaceChildren(...list.map(f=>{const r=document.createElement("div"),i=document.createElement("input"),x=document.createElement("button");
 r.className="row";i.value=f.text;i.title=f.kind+", "+f.source+", "+f.ts;x.textContent="×";x.title="Забыть";x.type="button";
 i.onchange=()=>i.value.trim()&&api("/api/facts/"+f.id,"POST",{text:i.value});x.onclick=async()=>{await api("/api/facts/"+f.id,"DELETE");loadFacts()};r.append(i,x);return r}))}
-$("change").onclick=()=>{loadFacts();$("settings").showModal()};
+const opened=new Set();let shown="";
+async function loadTasks(){const list=await(await api("/api/tasks")).json(),now=JSON.stringify(list);if(now===shown)return;shown=now;
+$("list").replaceChildren(...list.map(t=>{const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text||"";return n},d=el("div");
+d.append(el("b","№"+t.id+" · "+t.status),el("div",t.goal),...t.steps.map(s=>el("small",(s.out?"✓ ":"○ ")+s.role+": "+s.task)));
+if(t.result){const r=el("details");r.open=opened.has(t.id);r.ontoggle=()=>r.open?opened.add(t.id):opened.delete(t.id);r.append(el("summary",t.status==="ошибка"?"Причина":"Результат"),el("div",t.result));d.append(r)}
+const act=(label,url,method)=>{const b=el("button",label);b.onclick=async()=>{await api(url,method);loadTasks()};d.append(b)};
+if(t.status==="ошибка")act("Повторить","/api/tasks/"+t.id+"/retry","POST");act("Удалить","/api/tasks/"+t.id,"DELETE");return d}))}
+$("jobs").onclick=()=>{loadTasks();$("tasks").showModal()};setInterval(()=>$("tasks").open&&loadTasks(),2000);
+$("folders").onchange=()=>api("/api/folders","POST",{items:$("folders").value.split("\n")});
+$("change").onclick=async()=>{$("folders").value=(await(await api("/api/folders")).json()).join("\n");loadFacts();$("settings").showModal()};
 $("setup").onsubmit=async e=>{e.preventDefault();const r=await api("/api/key","POST",{key:$("key").value});
 if(r.ok){$("key").value="";$("status").textContent="Ключ проверен и сохранён."}else $("status").textContent="Ключ не принят: "+(await r.json()).detail};
 refresh();
