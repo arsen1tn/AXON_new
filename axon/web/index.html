@@ -1,0 +1,56 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A.X.O.N.</title>
+<style>
+:root{--line:#33323c;--violet:#8b6cf0;--wine:#7d2344}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;background:#1b1b20;color:#e8e6ee;font:15px/1.55 "Segoe UI",sans-serif}
+button,input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+button{cursor:pointer}button:hover{border-color:var(--violet)}:focus-visible{outline:2px solid var(--violet)}
+aside{width:230px;background:#141418;padding:14px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+h1{font-size:20px;letter-spacing:.2em;margin:0 0 6px;font-weight:300}
+#facts input{flex:1;min-width:0}#facts .row{margin-top:4px}.row{display:flex;gap:4px}.row button:first-child{flex:1;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.on{border-color:var(--wine);background:#7d234433}
+main{flex:1;display:flex;flex-direction:column;min-width:0}#log{flex:1;overflow:auto;padding:24px}
+.m{max-width:720px;margin:0 auto 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{background:#7d234440;padding:10px 14px;border-radius:10px}small{display:block;color:#9995a6}
+form{display:flex;gap:8px;padding:14px;border-top:1px solid var(--line)}textarea,#key{flex:1;resize:none;min-width:0}
+dialog{width:min(440px,92vw);background:#1b1b20;color:inherit;border:1px solid var(--line);border-radius:10px}dialog::backdrop{background:#0009}
+dialog form{padding:12px 0;border:0}h2{font-size:17px;margin:0 0 12px}small:empty{display:none}
+</style>
+<aside><h1>A.X.O.N.</h1><button id="new">Новый чат</button><div id="chats"></div>
+<button id="change" style="margin-top:auto">Настройки</button></aside>
+<main><div id="log" aria-live="polite"></div>
+<form id="send"><textarea id="text" rows="2" placeholder="Сообщение (Enter отправляет)"></textarea><button id="go">Отправить</button></form></main>
+<dialog id="settings"><h2>Настройки</h2>
+<label><input type="checkbox" id="local"> Только локально</label>
+<form id="setup"><input id="key" type="password" placeholder="Ключ Gemini API"><button>Сохранить ключ</button></form>
+<label style="display:block"><input type="checkbox" id="learn" checked> Запоминать автоматически</label>
+<h2>Память</h2><small>Добавить: напишите в чате «запомни …»</small><div id="facts"></div>
+<small id="status" role="status"></small><small id="last"></small>
+<form method="dialog"><button>Закрыть</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id);let chat=null,busy=false,first=true;
+const api=(url,method="GET",body)=>fetch(url,{method,headers:{"X-Axon":"1","Content-Type":"application/json"},body:body&&JSON.stringify(body)});
+function add(role,text){const d=document.createElement("div");d.className="m "+role;d.textContent=text;$("log").append(d);$("log").scrollTop=1e9;return d}
+async function refresh(){const s=await(await api("/api/state")).json();if(first&&!s.has_key)$("settings").showModal();first=false;
+$("chats").replaceChildren(...s.chats.map(c=>{const r=document.createElement("div"),a=document.createElement("button"),x=document.createElement("button");
+r.className="row";a.textContent=c.title;a.className=c.id===chat?"on":"";x.textContent="×";x.title="Удалить чат";
+a.onclick=()=>show(c.id);x.onclick=async()=>{if(busy)return;await api("/api/chats/"+c.id,"DELETE");if(chat===c.id)show(null);else refresh()};r.append(a,x);return r}))}
+async function show(id){if(busy)return;chat=id;$("log").replaceChildren();if(id)for(const m of await(await api("/api/chats/"+id)).json())add(m.role,m.text);refresh()}
+$("send").onsubmit=async e=>{e.preventDefault();const text=$("text").value.trim();if(!text||busy)return;busy=true;$("go").disabled=true;$("text").value="";
+add("user",text);const out=add("assistant",""),body=document.createElement("span"),info=document.createElement("small");body.textContent="…";out.append(body,info);let got="";
+try{const res=await api("/api/chat","POST",{text,chat,local_only:$("local").checked,learn:$("learn").checked});if(!res.ok)throw Error("ошибка сервера "+res.status);
+const rd=res.body.getReader(),dec=new TextDecoder();let buf="";
+for(;;){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();
+for(const l of lines){const ev=JSON.parse(l);if(ev.chat)chat=ev.chat;if(ev.model)$("last").textContent="Последний ответ: "+ev.model+(ev.note?" (запасная: "+ev.note+")":"");
+if(ev.t){got+=ev.t;body.textContent=got}if(ev.error){if(!got)body.textContent="Ответа нет.";info.textContent=ev.error}$("log").scrollTop=1e9}}}
+catch(err){info.textContent="Не получилось: "+err.message}
+busy=false;$("go").disabled=false;refresh()};
+$("text").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
+$("new").onclick=()=>show(null);async function loadFacts(){const list=await(await api("/api/facts")).json();
+$("facts").replaceChildren(...list.map(f=>{const r=document.createElement("div"),i=document.createElement("input"),x=document.createElement("button");
+r.className="row";i.value=f.text;i.title=f.kind+", "+f.source+", "+f.ts;x.textContent="×";x.title="Забыть";x.type="button";
+i.onchange=()=>i.value.trim()&&api("/api/facts/"+f.id,"POST",{text:i.value});x.onclick=async()=>{await api("/api/facts/"+f.id,"DELETE");loadFacts()};r.append(i,x);return r}))}
+$("change").onclick=()=>{loadFacts();$("settings").showModal()};
+$("setup").onsubmit=async e=>{e.preventDefault();const r=await api("/api/key","POST",{key:$("key").value});
+if(r.ok){$("key").value="";$("status").textContent="Ключ проверен и сохранён."}else $("status").textContent="Ключ не принят: "+(await r.json()).detail};
+refresh();
+</script></html>
